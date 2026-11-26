@@ -1,0 +1,20 @@
+{
+  "name": "mandat",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "«Мандат» — политическая стратегия с повествованием",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "balance": "vitest run --config scripts/vitest.balance.config.ts"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}
