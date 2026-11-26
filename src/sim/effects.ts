@@ -1,3 +1,4 @@
+import { MINISTER_BY_ID } from '../data/cabinet';
 import { FACTION_BY_ID } from '../data/factions';
 import type { Axis, LogEntry, Outcome, Power, Region, RegionId, WorldState } from './types';
 import { clamp } from './util';
@@ -31,6 +32,9 @@ export type Effect =
   /** Сменить лидера фракции на следующего кандидата. */
   | { kind: 'leader'; faction: string }
   | { kind: 'cooldown'; key: string; days: number }
+  /** Назначить министра (null — освободить пост). */
+  | { kind: 'cabinet'; post: string; minister: string | null }
+  | { kind: 'loyalty'; post: string; delta: number }
   | { kind: 'log'; text: string; tone?: LogEntry['tone'] }
   | { kind: 'outcome'; outcome: Outcome };
 
@@ -124,6 +128,26 @@ export function applyEffect(world: WorldState, e: Effect): void {
       if (!f || !def || def.leaders.length < 2) return;
       f.leader = (f.leader + 1) % def.leaders.length;
       log(world, `${def.name}: новый лидер — ${def.leaders[f.leader]!.name}`);
+      return;
+    }
+    case 'cabinet': {
+      const seat = (world.cabinet[e.post] ??= { minister: null, loyalty: 50 });
+      const old = seat.minister ? MINISTER_BY_ID[seat.minister] : undefined;
+      const next = e.minister ? MINISTER_BY_ID[e.minister] : undefined;
+      if (old) applyEffect(world, { kind: 'faction', faction: old.faction, favour: -6 });
+      seat.minister = next?.id ?? null;
+      if (next) {
+        applyEffect(world, { kind: 'faction', faction: next.faction, favour: 8 });
+        seat.loyalty = clamp(50 + next.devotion + (world.factions[next.faction]?.attitude ?? 0) / 2);
+        log(world, `Назначен: ${next.name}`);
+      } else if (old) {
+        log(world, `Пост свободен: ушёл ${old.name}`, 'bad');
+      }
+      return;
+    }
+    case 'loyalty': {
+      const seat = world.cabinet[e.post];
+      if (seat) seat.loyalty = clamp(seat.loyalty + e.delta);
       return;
     }
     case 'cooldown':

@@ -1,3 +1,4 @@
+import { POSTS, STARTING_CABINET } from '../data/cabinet';
 import { FACTIONS } from '../data/factions';
 import { REGIONS } from '../data/regions';
 import { applyEffects, type Effect } from './effects';
@@ -81,6 +82,7 @@ export function createWorld(seed: number, origin: Origin = 'mediator'): WorldSta
     policy: { order: 20, center: 40, market: 10, tradition: 20 },
     foreign: { olsburg: 10, khadar: -10, tiania: 0 },
     regions: Object.fromEntries(REGIONS.map((r) => [r.id, { ...r }])),
+    cabinet: {},
     reserve: 3,
     projects: [],
     factions,
@@ -101,6 +103,12 @@ export function createWorld(seed: number, origin: Origin = 'mediator'): WorldSta
     const f = world.factions[def.id]!;
     f.attitude = targetAttitude(def, f, world);
   }
+  for (const post of POSTS) applyEffects(world, [{ kind: 'cabinet', post, minister: STARTING_CABINET[post] }]);
+  for (const def of FACTIONS) {
+    const f = world.factions[def.id]!;
+    f.attitude = targetAttitude(def, f, world);
+  }
+  world.log = [];
   return world;
 }
 
@@ -109,5 +117,9 @@ export function normalizeWorld(w: WorldState): WorldState {
   w.instances ??= {};
   w.lastEventDay ??= 0;
   w.cooldowns ??= {};
+  if (!w.cabinet) {
+    w.cabinet = {};
+    for (const post of POSTS) applyEffects(w, [{ kind: 'cabinet', post, minister: STARTING_CABINET[post] }]);
+  }
   return w;
 }

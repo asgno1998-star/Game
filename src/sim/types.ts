@@ -193,6 +193,13 @@ export interface EventInstance {
   params: Record<string, string | number>;
 }
 
+export interface CabinetSeat {
+  /** Идентификатор министра или null, если пост пуст. */
+  minister: string | null;
+  /** Лояльность министра вам, 0..100. Ниже 15 — прошение об отставке. */
+  loyalty: number;
+}
+
 export interface WorldState {
   seed: number;
   origin: Origin;
@@ -210,6 +217,8 @@ export interface WorldState {
   policy: AxisVector;
   foreign: Record<Power, number>; // поддержка держав, -100..100
   regions: Record<RegionId, Region>;
+  /** Кабинет министров: пост → кто его занимает. */
+  cabinet: Record<string, CabinetSeat>;
   /** Батальоны в резерве, не приписанные к регионам. */
   reserve: number;
   projects: Project[];

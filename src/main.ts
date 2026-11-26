@@ -3,9 +3,14 @@ import { FACTIONS, FACTION_BY_ID } from './data/factions';
 import { PROJECTS, PROJECT_BY_ID } from './data/projects';
 import { actOf, formatDate } from './sim/calendar';
 import { getEvent } from './sim/catalog';
+import { MINISTER_BY_ID, POST_DEFS, POSTS, type PostId } from './data/cabinet';
+import { competence } from './sim/cabinet';
 import { choiceAvailable } from './sim/events';
 import {
   advance,
+  appoint,
+  appointCost,
+  candidates,
   canStartProject,
   choose,
   deploy,
@@ -20,7 +25,7 @@ import { CATEGORY_LABELS, METHOD_LABELS, type FactionCategory, type Origin, type
 import { createWorld, normalizeWorld, ORIGINS } from './sim/world';
 import { CAPITAL_CITY, centroid, REGION_SHAPES } from './ui/mapShapes';
 
-type Tab = 'region' | 'factions' | 'promises' | 'log';
+type Tab = 'region' | 'cabinet' | 'factions' | 'promises' | 'log';
 type Lens = 'control' | 'stability' | 'support' | 'pressure';
 
 const SAVE_KEY = 'mandat.save.v1';
@@ -102,7 +107,7 @@ function renderStart(): void {
 function lensValue(w: WorldState, id: string, lens: Lens): number {
   const r = w.regions[id]!;
   if (lens === 'pressure') return Math.min(100, insurgentPressure(w, id) * 3 + r.grievance * 0.3);
-  return reported(w, id, r[lens]).value;
+  return reported(w, id, r[lens], lens).value;
 }
 
 function lensColor(value: number, lens: Lens): string {
@@ -213,12 +218,15 @@ function bar(label: string, value: number, spread = 0, color?: string): string {
 
 function renderRegion(w: WorldState): string {
   const r = w.regions[ui.selected]!;
-  const rep = (v: number) => reported(w, r.id, v);
-  const c = rep(r.control);
-  const s = rep(r.stability);
-  const sup = rep(r.support);
-  const pr = rep(r.prosperity);
-  const cor = rep(r.corruption);
+  const rep = (v: number, stat: string) => reported(w, r.id, v, stat);
+  const c = rep(r.control, 'control');
+  const s = rep(r.stability, 'stability');
+  const sup = rep(r.support, 'support');
+  const pr = rep(r.prosperity, 'prosperity');
+  const cor = rep(r.corruption, 'corruption');
+  const sources = [c, s, sup]
+    .map((x, i) => (x.source ? `${['контроль', 'стабильность', 'поддержка'][i]} — ${x.source}` : ''))
+    .filter(Boolean);
   const present = FACTIONS.filter((f) => f.regions.includes(r.id) && w.factions[f.id]!.revealed);
   const active = w.projects.filter((p) => p.region === r.id && p.doneDay > w.day);
   return `
@@ -230,6 +238,7 @@ function renderRegion(w: WorldState): string {
     ${bar('Поддержка', sup.value, sup.spread)}
     ${bar('Благосостояние', pr.value, pr.spread)}
     ${bar('Коррупция', cor.value, cor.spread, 'var(--gold)')}
+    ${sources.length ? `<div class="muted">Докладывают: ${esc(sources.join('; '))}</div>` : ''}
     <h3>Силовые структуры</h3>
     <div class="row">Батальонов: <b>${r.forces}</b>
       <button data-action="deploy" data-delta="1" ${w.reserve < 1 ? 'disabled' : ''}>+ из резерва</button>
@@ -260,6 +269,38 @@ function renderRegion(w: WorldState): string {
       .join('')}
     <h3>Кто здесь силён</h3>
     ${present.map((f) => `<div class="muted">${esc(f.name)} — ${esc(METHOD_LABELS[w.factions[f.id]!.method])}</div>`).join('') || '<div class="muted">—</div>'}`;
+}
+
+function renderCabinet(w: WorldState): string {
+  return `
+    <h2>Кабинет министров</h2>
+    <p class="blurb">Министр работает на страну, на свою фракцию и на себя. Нечестный министр приукрашивает доклады — вы увидите это не сразу.</p>
+    ${POSTS.map((post: PostId) => {
+      const seat = w.cabinet[post];
+      const m = seat?.minister ? MINISTER_BY_ID[seat.minister] : undefined;
+      const def = POST_DEFS[post];
+      const cost = appointCost(w, post);
+      const faction = m ? FACTION_BY_ID[m.faction] : undefined;
+      return `<div class="faction">
+        <div class="cat" style="margin-top:4px">${esc(def.title)}</div>
+        ${
+          m
+            ? `<div><b>${esc(m.name)}</b> <span class="muted">· ${esc(faction?.name ?? '')}</span></div>
+               <div class="muted">${esc(m.bio)}</div>
+               ${bar('Компетентность', m.competence)}
+               ${bar('Лояльность', Math.round(seat!.loyalty), 0, seat!.loyalty < 25 ? 'var(--red)' : undefined)}`
+            : `<div style="color:var(--red)"><b>Пост свободен.</b> Ведомство работает на ${competence(w, post)}%.</div>`
+        }
+        <div class="muted">От компетентности зависит: ${esc(def.effect.toLowerCase())}.</div>
+        <div class="row">${candidates(w, post)
+          .map((id) => {
+            const c = MINISTER_BY_ID[id]!;
+            return `<button data-action="appoint" data-post="${post}" data-minister="${id}" ${w.capital < cost ? 'disabled' : ''}
+              title="${esc(c.bio)}">${esc(c.name)} (${esc(FACTION_BY_ID[c.faction]?.name ?? '')}), −${cost} капитала</button>`;
+          })
+          .join('')}</div>
+      </div>`;
+    }).join('')}`;
 }
 
 function attitudeBar(v: number): string {
@@ -340,6 +381,7 @@ function renderLog(w: WorldState): string {
 function renderSide(w: WorldState): string {
   const tabs: [Tab, string][] = [
     ['region', 'Регион'],
+    ['cabinet', 'Кабинет'],
     ['factions', 'Фракции'],
     ['promises', `Обещания${w.promises.some((p) => p.status === 'open') ? ' •' : ''}`],
     ['log', 'Лента'],
@@ -347,7 +389,9 @@ function renderSide(w: WorldState): string {
   const body =
     ui.tab === 'region'
       ? renderRegion(w)
-      : ui.tab === 'factions'
+      : ui.tab === 'cabinet'
+        ? renderCabinet(w)
+        : ui.tab === 'factions'
         ? renderFactions(w)
         : ui.tab === 'promises'
           ? renderPromises(w)
@@ -466,6 +510,8 @@ app.addEventListener('click', (ev) => {
     setDoctrine(world, ui.selected, el.dataset.doctrine as 'restrained' | 'harsh');
   } else if (a === 'raise') {
     raiseBattalion(world);
+  } else if (a === 'appoint') {
+    appoint(world, el.dataset.post as PostId, el.dataset.minister!);
   } else if (a === 'build') {
     startProject(world, el.dataset.project!, ui.selected);
   } else if (a === 'choose') {

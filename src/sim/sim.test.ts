@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DISMISS_COST, POSTS } from '../data/cabinet';
 import { CRISES } from '../data/crises';
 import { EVENTS, EVENT_BY_ID } from '../data/events';
 import { FACTIONS, FACTION_BY_ID } from '../data/factions';
@@ -7,7 +8,7 @@ import { REGIONS } from '../data/regions';
 import { getEvent, spawn } from './catalog';
 import type { Effect } from './effects';
 import { ideologicalFit } from './politics';
-import { advance, choose, pickEvent, setDoctrine, startProject, stepDay } from './tick';
+import { advance, appoint, choose, pickEvent, reported, setDoctrine, startProject, stepDay } from './tick';
 import { METHODS } from './types';
 import { playUntil } from './bot';
 import { createWorld } from './world';
@@ -226,5 +227,62 @@ describe('шаблонные события', () => {
       playUntil(w, 1440, strategy);
       expect(w.outcome, `стратегия ${strategy}`).not.toBeNull();
     }
+  });
+});
+
+describe('кабинет', () => {
+  it('партия начинается с полного кабинета', () => {
+    const w = createWorld(1);
+    for (const post of POSTS) expect(w.cabinet[post]?.minister, post).toBeTruthy();
+  });
+
+  it('нечестный министр завышает доклад, честный — нет', () => {
+    const w = createWorld(1);
+    w.regions.kryazh!.intel = 100; // без шума разведки
+    const truth = w.regions.kryazh!.control;
+    expect(reported(w, 'kryazh', truth, 'control').value).toBeGreaterThan(truth); // Вейс, честность 40
+    w.cabinet.defense!.minister = 'korkh'; // честность 85
+    expect(reported(w, 'kryazh', truth, 'control').value).toBe(Math.round(truth));
+  });
+
+  it('назначение стоит капитала и радует фракцию нового министра', () => {
+    const w = createWorld(1);
+    w.capital = 30;
+    const before = w.factions.unions!.favour;
+    expect(appoint(w, 'finance', 'gruz')).toBe(true);
+    expect(w.capital).toBe(30 - DISMISS_COST);
+    expect(w.cabinet.finance!.minister).toBe('gruz');
+    expect(w.factions.unions!.favour).toBeGreaterThan(before);
+    expect(appoint(w, 'finance', 'gruz')).toBe(false); // уже на посту
+  });
+
+  it('министр, чья фракция вас ненавидит, подаёт в отставку', () => {
+    const w = createWorld(1);
+    w.factions.general_staff!.favour = -60;
+    w.factions.general_staff!.attitude = -90;
+    w.cabinet.defense!.loyalty = 10;
+    w.firedEvents = Object.fromEntries(EVENTS.map((e) => [e.id, 0]));
+    for (let i = 0; i < 31 && !w.pendingEvent?.startsWith('resignation'); i++) {
+      if (w.pendingEvent) w.pendingEvent = null;
+      stepDay(w);
+    }
+    expect(w.pendingEvent).toMatch(/^resignation#/);
+    const e = getEvent(w, w.pendingEvent!)!;
+    choose(w, e.choices.findIndex((c) => c.text.startsWith('Принять и оставить')));
+    expect(w.cabinet.defense!.minister).toBeNull();
+  });
+
+  it('компетентный министр финансов приносит больше денег', () => {
+    const run = (finance: string | null) => {
+      const w = createWorld(1);
+      w.cabinet.finance!.minister = finance;
+      const before = w.treasury;
+      for (let d = 0; d < 30; d++) {
+        stepDay(w);
+        w.pendingEvent = null;
+      }
+      return w.treasury - before;
+    };
+    expect(run('arno')).toBeGreaterThan(run(null));
   });
 });

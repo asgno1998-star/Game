@@ -1,9 +1,11 @@
+import { APPOINT_COST, DISMISS_COST, MINISTERS, POSTS, ministerPatron } from '../data/cabinet';
 import { CRISES } from '../data/crises';
 import { nextDemand } from '../data/demands';
 import { EVENTS } from '../data/events';
 import { FACTIONS } from '../data/factions';
 import { PROJECT_BY_ID } from '../data/projects';
 import { DAYS_PER_MONTH, MANDATE_DAYS } from './calendar';
+import { competence, minister, reportBias } from './cabinet';
 import { getEvent, spawn } from './catalog';
 import { applyEffects, log } from './effects';
 import { choiceAvailable } from './events';
@@ -59,7 +61,7 @@ export function insurgentPressure(w: WorldState, regionId: string): number {
 
 function stepRegion(w: WorldState, r: Region): void {
   const harsh = r.doctrine === 'harsh';
-  const security = r.forces * (harsh ? 14 : 10);
+  const security = r.forces * (harsh ? 14 : 10) * (0.7 + competence(w, 'defense') / 250);
   const pressure = insurgentPressure(w, r.id) + r.grievance * 0.3;
   const targetControl = clamp((100 * security) / (security + pressure + 1));
   r.control = clamp(approach(r.control, targetControl, 0.02));
@@ -74,7 +76,10 @@ function stepRegion(w: WorldState, r: Region): void {
     r.prosperity * 0.35 + (100 - r.grievance) * 0.35 + w.legitimacy * 0.3 - r.corruption * 0.15;
   r.support = clamp(approach(r.support, targetSupport, 0.01));
 
-  r.intel = clamp(approach(r.intel, 40, 0.003));
+  // Разведка стремится к уровню, который обеспечивает глава СГБ.
+  const sgb = minister(w, 'security');
+  const intelTarget = 25 + competence(w, 'security') * 0.2 + (sgb?.honesty ?? 0) * 0.15;
+  r.intel = clamp(approach(r.intel, intelTarget, 0.003));
 }
 
 /** Ежедневные последствия метода фракции. */
@@ -155,10 +160,12 @@ function monthly(w: WorldState): void {
     income += r.baseIncome * (r.stability / 100) * (1 - r.corruption / 200);
   }
   income += NATIONAL_INCOME + Math.max(0, w.foreign.olsburg) * 1.5;
+  income *= 0.76 + competence(w, 'finance') / 333;
   const forces = Object.values(w.regions).reduce((s, r) => s + r.forces, 0) + w.reserve;
   const expenses = BASE_EXPENSES + forces * BATTALION_UPKEEP;
   w.treasury += income - expenses;
-  w.capital = clamp(w.capital + w.legitimacy / 12);
+  w.capital = clamp(w.capital + (w.legitimacy / 12) * (0.5 + competence(w, 'admin') / 170));
+  monthlyCabinet(w);
 
   for (const p of w.promises) {
     if (p.status === 'open' && p.keepIf && (w.factions[p.keepIf.faction]?.attitude ?? -100) >= p.keepIf.minAttitude) {
@@ -187,6 +194,49 @@ function monthly(w: WorldState): void {
       },
     ]);
   }
+}
+
+/**
+ * Ведомства работают, министры решают, оставаться ли с вами.
+ * Множители откалиброваны так, что стартовый кабинет даёт базовый баланс.
+ */
+function monthlyCabinet(w: WorldState): void {
+  const corruptionShift = (competence(w, 'interior') - 55) / 50;
+  for (const r of Object.values(w.regions)) r.corruption = clamp(r.corruption - corruptionShift);
+
+  const fm = minister(w, 'foreign');
+  const patron = fm ? ministerPatron(fm) : undefined;
+  if (patron) w.foreign[patron] = clamp(w.foreign[patron] + (fm!.competence - 40) / 30, -100, 100);
+
+  for (const post of POSTS) {
+    const seat = w.cabinet[post];
+    const m = minister(w, post);
+    if (!seat || !m) continue;
+    const target = 50 + m.devotion + (w.factions[m.faction]?.attitude ?? 0) / 2;
+    seat.loyalty = clamp(approach(seat.loyalty, target, 0.25));
+    if (seat.loyalty < 15 && !w.pendingEvent && (w.cooldowns[`resign:${post}`] ?? -1) <= w.day) {
+      w.cooldowns[`resign:${post}`] = w.day + 120;
+      spawn(w, 'resignation', { post, minister: m.id });
+    }
+  }
+}
+
+/** Свободные кандидаты на пост. */
+export function candidates(w: WorldState, post: (typeof POSTS)[number]): string[] {
+  return MINISTERS.filter((m) => m.post === post && m.id !== w.cabinet[post]?.minister).map((m) => m.id);
+}
+
+export function appointCost(w: WorldState, post: string): number {
+  return w.cabinet[post]?.minister ? DISMISS_COST : APPOINT_COST;
+}
+
+/** Назначить министра. Если пост занят, прежний уходит в отставку. */
+export function appoint(w: WorldState, post: (typeof POSTS)[number], ministerId: string): boolean {
+  const cost = appointCost(w, post);
+  if (w.capital < cost || w.pendingEvent || !candidates(w, post).includes(ministerId)) return false;
+  w.capital = clamp(w.capital - cost);
+  applyEffects(w, [{ kind: 'cabinet', post, minister: ministerId }]);
+  return true;
 }
 
 function checkCollapse(w: WorldState): void {
@@ -399,14 +449,28 @@ export function startProject(w: WorldState, typeId: string, regionId: string): b
   return true;
 }
 
-/** Отображаемое значение с учётом неточности разведки. */
-export function reported(w: WorldState, regionId: string, value: number): { value: number; spread: number } {
+/**
+ * Что игрок видит вместо истинного значения: шум разведки и, если цифру
+ * докладывает министр, его приукрашивание.
+ */
+export function reported(
+  w: WorldState,
+  regionId: string,
+  value: number,
+  stat = '',
+): { value: number; spread: number; source?: string } {
   const r = w.regions[regionId];
   const spread = r ? Math.round((100 - r.intel) / 5) : 20;
   // Смещение стабильно в пределах месяца, чтобы цифры не прыгали каждый день.
   const month = Math.floor(w.day / DAYS_PER_MONTH);
-  const h = Math.sin((w.seed + month * 31 + regionId.charCodeAt(0) * 7 + regionId.length) * 12.9898) * 43758.5453;
+  const key = regionId.charCodeAt(0) * 7 + regionId.length + stat.length * 13;
+  const h = Math.sin((w.seed + month * 31 + key) * 12.9898) * 43758.5453;
   const noise = (h - Math.floor(h)) * 2 - 1;
-  return { value: clamp(Math.round(value + noise * spread)), spread };
+  const { bias, source } = reportBias(w, stat);
+  return {
+    value: clamp(Math.round(value + noise * spread + bias)),
+    spread,
+    ...(source ? { source: source.name } : {}),
+  };
 }
 
