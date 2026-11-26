@@ -88,6 +88,9 @@ export function createWorld(seed: number, origin: Origin = 'mediator'): WorldSta
     seeds: [],
     flags: {},
     pendingEvent: null,
+    instances: {},
+    lastEventDay: 0,
+    cooldowns: {},
     log: [],
     firedEvents: {},
     outcome: null,
@@ -99,4 +102,12 @@ export function createWorld(seed: number, origin: Origin = 'mediator'): WorldSta
     f.attitude = targetAttitude(def, f, world);
   }
   return world;
+}
+
+/** Достраивает сохранения старых версий до текущей схемы. */
+export function normalizeWorld(w: WorldState): WorldState {
+  w.instances ??= {};
+  w.lastEventDay ??= 0;
+  w.cooldowns ??= {};
+  return w;
 }

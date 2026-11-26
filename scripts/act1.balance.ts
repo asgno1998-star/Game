@@ -4,9 +4,8 @@
  * заканчивается. Запуск: npm run balance
  */
 import { test } from 'vitest';
-import { EVENT_BY_ID } from '../src/data/events';
-import { choiceAvailable } from '../src/sim/events';
-import { choose, pickEvent, stepDay } from '../src/sim/tick';
+import { playUntil } from '../src/sim/bot';
+import { pickEvent } from '../src/sim/tick';
 import { createWorld } from '../src/sim/world';
 
 for (const strategy of [0, 1, 2, 3]) {
@@ -15,22 +14,15 @@ for (const strategy of [0, 1, 2, 3]) {
     for (const seed of [1, 2, 3, 4, 5]) {
       const w = createWorld(seed, 'mediator');
       pickEvent(w);
-      while (!w.outcome && w.day < 400) {
-        if (w.pendingEvent) {
-          const e = EVENT_BY_ID[w.pendingEvent]!;
-          let i = Math.min(strategy, e.choices.length - 1);
-          while (i > 0 && !choiceAvailable(w, e.choices[i]!)) i--;
-          choose(w, i);
-          continue;
-        }
-        stepDay(w);
-      }
+      playUntil(w, 400, strategy);
+      const demands = Object.keys(w.instances).filter((id) => id.startsWith('demand')).length;
+      const crises = Object.keys(w.instances).length - demands;
       const hot = Object.values(w.factions)
         .filter((f) => ['violence', 'terror', 'coup'].includes(f.method))
         .map((f) => f.id);
       results.push(
         `  зерно ${seed}: день ${w.day}, итог ${w.outcome?.id ?? '—'}, казна ${Math.round(w.treasury)}, ` +
-          `легитимность ${Math.round(w.legitimacy)}, насилие: ${hot.join(', ') || 'нет'}`,
+          `легитимность ${Math.round(w.legitimacy)}, требований ${demands}, кризисов ${crises}, насилие: ${hot.join(', ') || 'нет'}`,
       );
     }
     console.log(`Вариант ${strategy + 1}:\n${results.join('\n')}`);

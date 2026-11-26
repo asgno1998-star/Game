@@ -1,7 +1,10 @@
-import { EVENT_BY_ID, EVENTS } from '../data/events';
-import { FACTION_BY_ID, FACTIONS } from '../data/factions';
+import { CRISES } from '../data/crises';
+import { nextDemand } from '../data/demands';
+import { EVENTS } from '../data/events';
+import { FACTIONS } from '../data/factions';
 import { PROJECT_BY_ID } from '../data/projects';
 import { DAYS_PER_MONTH, MANDATE_DAYS } from './calendar';
+import { getEvent, spawn } from './catalog';
 import { applyEffects, log } from './effects';
 import { choiceAvailable } from './events';
 import { targetAttitude, threat } from './politics';
@@ -17,6 +20,11 @@ const BATTALION_UPKEEP = 8;
 const BASE_EXPENSES = 160;
 /** Экспорт и общенациональные налоги в месяц. */
 const NATIONAL_INCOME = 150;
+/** Минимум дней тишины перед требованием фракции и перед случайным кризисом. */
+const DEMAND_GAP = 6;
+const CRISIS_GAP = 10;
+/** Вероятность кризиса в спокойный день. */
+const CRISIS_CHANCE = 1 / 16;
 
 function random(w: WorldState): number {
   const [v, next] = nextRandom(w.rngState);
@@ -153,6 +161,10 @@ function monthly(w: WorldState): void {
   w.capital = clamp(w.capital + w.legitimacy / 12);
 
   for (const p of w.promises) {
+    if (p.status === 'open' && p.keepIf && (w.factions[p.keepIf.faction]?.attitude ?? -100) >= p.keepIf.minAttitude) {
+      applyEffects(w, [{ kind: 'keep_promise', id: p.id }]);
+      continue;
+    }
     if (p.status === 'open' && w.day > p.dueDay) {
       p.status = 'broken';
       applyEffects(w, [
@@ -254,6 +266,35 @@ export function pickEvent(w: WorldState): void {
       return;
     }
   }
+  const quiet = w.day - w.lastEventDay;
+  if (quiet >= DEMAND_GAP) {
+    const faction = nextDemand(w);
+    if (faction) {
+      spawn(w, 'demand', { faction });
+      return;
+    }
+  }
+  if (quiet >= CRISIS_GAP && random(w) < CRISIS_CHANCE) drawCrisis(w);
+}
+
+/** Вытянуть карту кризиса с учётом весов и перерывов. */
+export function drawCrisis(w: WorldState): boolean {
+  const cards = CRISES.map((c) => ({ c, weight: (w.cooldowns[`crisis:${c.id}`] ?? -1) > w.day ? 0 : c.weight(w) })).filter(
+    (x) => x.weight > 0,
+  );
+  const total = cards.reduce((s, x) => s + x.weight, 0);
+  if (total <= 0) return false;
+  let roll = random(w) * total;
+  for (const { c, weight } of cards) {
+    roll -= weight;
+    if (roll > 0) continue;
+    const params = c.roll(w, () => random(w));
+    if (!params) return false;
+    w.cooldowns[`crisis:${c.id}`] = w.day + c.cooldown;
+    spawn(w, c.id, params);
+    return true;
+  }
+  return false;
 }
 
 export function stepDay(w: WorldState): void {
@@ -280,18 +321,19 @@ export function stepDay(w: WorldState): void {
 // ─── Действия игрока ──────────────────────────────────────────────────
 
 export function startEvent(w: WorldState, id: string): void {
-  if (EVENT_BY_ID[id]) w.pendingEvent = id;
+  if (getEvent(w, id)) w.pendingEvent = id;
 }
 
 /** Применить выбор в текущем событии. Возвращает текст результата. */
 export function choose(w: WorldState, index: number): string | null {
   const id = w.pendingEvent;
-  const event = id ? EVENT_BY_ID[id] : undefined;
+  const event = id ? getEvent(w, id) : undefined;
   const choice = event?.choices[index];
   if (!event || !choice || !choiceAvailable(w, choice)) return null;
   if (choice.capital) w.capital = clamp(w.capital - choice.capital);
   if (choice.treasury) w.treasury -= choice.treasury;
   w.firedEvents[event.id] = w.day;
+  w.lastEventDay = w.day;
   w.pendingEvent = null;
   applyEffects(w, choice.effects);
   log(w, `${event.title}: ${choice.text}`);
@@ -368,4 +410,3 @@ export function reported(w: WorldState, regionId: string, value: number): { valu
   return { value: clamp(Math.round(value + noise * spread)), spread };
 }
 
-export { FACTION_BY_ID };

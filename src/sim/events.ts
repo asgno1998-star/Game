@@ -30,5 +30,12 @@ export interface GameEvent {
 export function choiceAvailable(w: WorldState, c: Choice): boolean {
   if (c.requires && !c.requires(w)) return false;
   if (c.capital && w.capital < c.capital) return false;
+  if (c.treasury && w.treasury < c.treasury) return false;
   return true;
+}
+
+/** Шаблон: собирает событие из параметров экземпляра. Сборка должна быть чистой. */
+export interface EventTemplate {
+  id: string;
+  build: (w: WorldState, params: Record<string, string | number>) => GameEvent;
 }

@@ -159,6 +159,8 @@ export interface Promise {
   /** День, к которому надо выполнить. */
   dueDay: number;
   status: 'open' | 'kept' | 'broken';
+  /** Обещание считается выполненным, когда отношение фракции достигает порога. */
+  keepIf?: { faction: FactionId; minAttitude: number };
 }
 
 export interface Seed {
@@ -182,6 +184,13 @@ export interface Project {
   doneDay: number;
   /** Доля бюджета проекта, украденная при запуске. */
   leaked: number;
+}
+
+/** Событие, собранное из шаблона: требование фракции, случайный кризис. */
+export interface EventInstance {
+  id: string;
+  template: string;
+  params: Record<string, string | number>;
 }
 
 export interface WorldState {
@@ -210,6 +219,12 @@ export interface WorldState {
   flags: Record<string, number | boolean | string>;
   /** Событие, ожидающее решения. Пока оно есть, время стоит. */
   pendingEvent: string | null;
+  /** Шаблонные события, которые уже возникли в партии. */
+  instances: Record<string, EventInstance>;
+  /** День последнего события любого вида. */
+  lastEventDay: number;
+  /** Ключ → день, раньше которого повторять нельзя (карты кризисов, требования фракций). */
+  cooldowns: Record<string, number>;
   /** Последние сообщения для ленты. */
   log: LogEntry[];
   /** Сработавшие события и день срабатывания. */

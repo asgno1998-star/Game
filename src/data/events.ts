@@ -505,9 +505,11 @@ export const EVENTS: GameEvent[] = [
       },
       {
         text: 'Выплатить компенсацию и засекретить отчёт.',
-        treasury: 5,
         hint: 'Совесть',
-        effects: [{ kind: 'global', stat: 'conscience', delta: -6 }],
+        effects: [
+          { kind: 'global', stat: 'treasury', delta: -5 },
+          { kind: 'global', stat: 'conscience', delta: -6 },
+        ],
         result: 'Марта Ерш получает деньги и подписку о неразглашении. Солдата, показавшего ей отчёт, переводят в Таль.',
       },
     ],

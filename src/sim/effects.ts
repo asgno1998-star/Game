@@ -17,10 +17,20 @@ export type Effect =
   | { kind: 'policy'; axis: Axis; delta: number }
   | { kind: 'foreign'; power: Power; delta: number }
   | { kind: 'flag'; key: string; value: number | boolean | string }
-  | { kind: 'promise'; id: string; to: string; text: string; inDays: number }
+  | {
+      kind: 'promise';
+      id: string;
+      to: string;
+      text: string;
+      inDays: number;
+      keepIf?: { faction: string; minAttitude: number };
+    }
   | { kind: 'keep_promise'; id: string }
   | { kind: 'seed'; id: string; eventId: string; fromDays: number; toDays: number; hint: string }
   | { kind: 'reveal'; faction: string }
+  /** Сменить лидера фракции на следующего кандидата. */
+  | { kind: 'leader'; faction: string }
+  | { kind: 'cooldown'; key: string; days: number }
   | { kind: 'log'; text: string; tone?: LogEntry['tone'] }
   | { kind: 'outcome'; outcome: Outcome };
 
@@ -72,7 +82,14 @@ export function applyEffect(world: WorldState, e: Effect): void {
       world.flags[e.key] = e.value;
       return;
     case 'promise':
-      world.promises.push({ id: e.id, to: e.to, text: e.text, dueDay: world.day + e.inDays, status: 'open' });
+      world.promises.push({
+        id: e.id,
+        to: e.to,
+        text: e.text,
+        dueDay: world.day + e.inDays,
+        status: 'open',
+        ...(e.keepIf ? { keepIf: e.keepIf } : {}),
+      });
       log(world, `Обещание (${FACTION_BY_ID[e.to]?.name ?? e.to}): ${e.text}`);
       return;
     case 'keep_promise': {
@@ -101,6 +118,17 @@ export function applyEffect(world: WorldState, e: Effect): void {
       }
       return;
     }
+    case 'leader': {
+      const f = world.factions[e.faction];
+      const def = FACTION_BY_ID[e.faction];
+      if (!f || !def || def.leaders.length < 2) return;
+      f.leader = (f.leader + 1) % def.leaders.length;
+      log(world, `${def.name}: новый лидер — ${def.leaders[f.leader]!.name}`);
+      return;
+    }
+    case 'cooldown':
+      world.cooldowns[e.key] = world.day + e.days;
+      return;
     case 'log':
       log(world, e.text, e.tone);
       return;

@@ -1,8 +1,8 @@
 import './style.css';
-import { EVENT_BY_ID } from './data/events';
 import { FACTIONS, FACTION_BY_ID } from './data/factions';
 import { PROJECTS, PROJECT_BY_ID } from './data/projects';
 import { actOf, formatDate } from './sim/calendar';
+import { getEvent } from './sim/catalog';
 import { choiceAvailable } from './sim/events';
 import {
   advance,
@@ -17,7 +17,7 @@ import {
   startProject,
 } from './sim/tick';
 import { CATEGORY_LABELS, METHOD_LABELS, type FactionCategory, type Origin, type Speed, type WorldState } from './sim/types';
-import { createWorld, ORIGINS } from './sim/world';
+import { createWorld, normalizeWorld, ORIGINS } from './sim/world';
 import { CAPITAL_CITY, centroid, REGION_SHAPES } from './ui/mapShapes';
 
 type Tab = 'region' | 'factions' | 'promises' | 'log';
@@ -56,7 +56,7 @@ function save(): void {
 function loadSave(): WorldState | null {
   try {
     const raw = localStorage.getItem(SAVE_KEY);
-    return raw ? (JSON.parse(raw) as WorldState) : null;
+    return raw ? normalizeWorld(JSON.parse(raw) as WorldState) : null;
   } catch {
     return null;
   }
@@ -382,7 +382,7 @@ function renderScene(w: WorldState): string {
       <div class="choices"><button class="choice" data-action="close-result">Продолжить</button></div>
     </div></div>`;
   }
-  const event = w.pendingEvent ? EVENT_BY_ID[w.pendingEvent] : undefined;
+  const event = w.pendingEvent ? getEvent(w, w.pendingEvent) : undefined;
   if (!event) return '';
   return `<div class="overlay"><div class="scene">
     <div class="kind">${KIND_LABELS[event.kind]}</div>
@@ -391,7 +391,7 @@ function renderScene(w: WorldState): string {
     <div class="text">${esc(event.text)}</div>
     <div class="choices">${event.choices
       .map((c, i) => {
-        const ok = choiceAvailable(w, c) && (!c.treasury || w.treasury >= c.treasury);
+        const ok = choiceAvailable(w, c);
         const costs = [c.capital ? `капитал −${c.capital}` : '', c.treasury ? `казна −${c.treasury} млн` : '']
           .filter(Boolean)
           .join(', ');
@@ -469,7 +469,7 @@ app.addEventListener('click', (ev) => {
   } else if (a === 'build') {
     startProject(world, el.dataset.project!, ui.selected);
   } else if (a === 'choose') {
-    const title = world.pendingEvent ? EVENT_BY_ID[world.pendingEvent]?.title ?? '' : '';
+    const title = world.pendingEvent ? getEvent(world, world.pendingEvent)?.title ?? '' : '';
     const text = choose(world, Number(el.dataset.index));
     if (text) ui.result = { title, text };
     save();

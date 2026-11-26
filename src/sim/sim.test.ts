@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { CRISES } from '../data/crises';
 import { EVENTS, EVENT_BY_ID } from '../data/events';
 import { FACTIONS, FACTION_BY_ID } from '../data/factions';
 import { PROJECTS } from '../data/projects';
 import { REGIONS } from '../data/regions';
+import { getEvent, spawn } from './catalog';
 import type { Effect } from './effects';
 import { ideologicalFit } from './politics';
 import { advance, choose, pickEvent, setDoctrine, startProject, stepDay } from './tick';
 import { METHODS } from './types';
+import { playUntil } from './bot';
 import { createWorld } from './world';
 
 const regionIds = new Set(REGIONS.map((r) => r.id));
@@ -61,10 +64,7 @@ describe('симуляция', () => {
     const run = () => {
       const w = createWorld(42);
       pickEvent(w);
-      while (w.day < 200 && !w.outcome) {
-        if (w.pendingEvent) choose(w, 0);
-        else stepDay(w);
-      }
+      playUntil(w, 200, 0);
       return JSON.stringify(w);
     };
     expect(run()).toEqual(run());
@@ -135,5 +135,96 @@ describe('симуляция', () => {
       w.pendingEvent = null;
     }
     expect(w.promises[0]!.status).toBe('kept');
+  });
+});
+
+describe('шаблонные события', () => {
+  const free = (c: { capital?: number; treasury?: number; requires?: unknown }) => !c.capital && !c.treasury && !c.requires;
+
+  it('в любом событии сценария есть бесплатный вариант', () => {
+    for (const e of EVENTS) expect(e.choices.some(free), e.id).toBe(true);
+  });
+
+  it('требование любой фракции собирается и имеет бесплатный вариант', () => {
+    const w = createWorld(3);
+    for (const def of FACTIONS) {
+      w.factions[def.id]!.revealed = true;
+      const id = spawn(w, 'demand', { faction: def.id });
+      const e = getEvent(w, id)!;
+      expect(e.title, def.id).toContain(def.name);
+      expect(e.choices.some(free), def.id).toBe(true);
+      for (const c of e.choices) for (const eff of c.effects) {
+        if ('faction' in eff && typeof eff.faction === 'string') expect(FACTION_BY_ID[eff.faction]).toBeDefined();
+      }
+    }
+  });
+
+  it('каждая карта кризиса собирается и имеет бесплатный вариант', () => {
+    const w = createWorld(3);
+    for (const def of FACTIONS) {
+      w.factions[def.id]!.method = 'terror';
+      w.factions[def.id]!.attitude = -60;
+      w.factions[def.id]!.power = 60;
+    }
+    w.treasury = 0;
+    let n = 0;
+    const rand = () => (n = (n * 7 + 3) % 10) / 10;
+    for (const card of CRISES) {
+      const params = card.roll(w, rand);
+      expect(params, card.id).not.toBeNull();
+      const e = getEvent(w, spawn(w, card.id, params!))!;
+      expect(e.choices.some(free), card.id).toBe(true);
+      for (const c of e.choices) for (const eff of c.effects) {
+        if ('faction' in eff && typeof eff.faction === 'string') expect(FACTION_BY_ID[eff.faction], card.id).toBeDefined();
+        if (eff.kind === 'region' && eff.region !== 'all') expect(regionIds, card.id).toContain(eff.region);
+      }
+    }
+  });
+
+  it('недовольная фракция приходит с требованием, уступка двигает курс к ней', () => {
+    const w = createWorld(5);
+    w.lastEventDay = -100;
+    w.firedEvents = Object.fromEntries(EVENTS.map((e) => [e.id, 0]));
+    const f = w.factions.unions!;
+    f.attitude = -50;
+    f.favour = -50;
+    f.patience = 5;
+    pickEvent(w);
+    expect(w.pendingEvent).toMatch(/^demand#/);
+    expect(w.instances[w.pendingEvent!]!.params.faction).toBe('unions');
+    const before = w.policy.market;
+    w.capital = 50;
+    choose(w, 0);
+    expect(w.policy.market).toBeLessThan(before);
+    w.day += 1;
+    pickEvent(w);
+    expect(w.pendingEvent === null || w.instances[w.pendingEvent]?.params.faction !== 'unions').toBe(true);
+  });
+
+  it('торг даёт обещание, которое выполняется, когда отношение растёт', () => {
+    const w = createWorld(5);
+    w.factions.unions!.leader = 0; // Горяева — прагматик, она торгуется
+    const id = spawn(w, 'demand', { faction: 'unions' });
+    const e = getEvent(w, id)!;
+    const i = e.choices.findIndex((c) => c.text.startsWith('Торговаться'));
+    w.capital = 50;
+    choose(w, i);
+    const p = w.promises.at(-1)!;
+    expect(p.keepIf?.faction).toBe('unions');
+    w.factions.unions!.favour = 60;
+    for (let d = 0; d < 40 && p.status === 'open'; d++) {
+      stepDay(w);
+      w.pendingEvent = null;
+    }
+    expect(p.status).toBe('kept');
+  });
+
+  it('четыре года игры ботом проходят без ошибок при любой стратегии', () => {
+    for (const strategy of [0, 1, 2, 3]) {
+      const w = createWorld(11 + strategy);
+      pickEvent(w);
+      playUntil(w, 1440, strategy);
+      expect(w.outcome, `стратегия ${strategy}`).not.toBeNull();
+    }
   });
 });
